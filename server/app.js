@@ -42,6 +42,9 @@ const formLimiter = rateLimit({
   message: { error: 'Too many requests. Please wait a few minutes and try again.' }
 });
 
+// Search fires as people type, so it gets its own, looser limit.
+const searchLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many searches. Please slow down.' } });
+app.use('/api/search', searchLimiter);
 app.use('/api', require('./routes/public'));
 app.use('/api/orders', (req, res, next) => (req.method === 'POST' ? formLimiter(req, res, next) : next()), require('./routes/orders'));
 app.use('/api/payments', paymentsRouter);
