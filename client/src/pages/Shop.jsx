@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { navigate, useApi, useConfig, useLocation } from '../lib.js';
 import { Empty, ProductCard } from '../ui.jsx';
+import { SearchBox } from '../search.jsx';
 
 const BRANDS = ['Apple', 'Samsung', 'HP', 'Lenovo', 'Dell', 'Tecno', 'Infinix', 'Canon', 'Google'];
 const STORAGE = ['64GB', '128GB', '256GB', '512GB', '1TB'];
@@ -10,13 +11,12 @@ export default function Shop() {
   const loc = useLocation();
   const params = new URLSearchParams(loc.split('?')[1] || '');
   const cats = useApi('/categories');
-  const searchRef = useRef(null);
   const [showFilters, setShowFilters] = useState(false);
 
   const get = (k) => params.get(k) || '';
   const list = (k) => (get(k) ? get(k).split(',') : []);
   const setParam = (k, v) => {
-    const p = new URLSearchParams(params);
+    const p = new URLSearchParams(location.search);
     if (v) p.set(k, v); else p.delete(k);
     p.delete('focus');
     const s = p.toString();
@@ -27,7 +27,6 @@ export default function Shop() {
     setParam(k, (cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v]).join(','));
   };
 
-  useEffect(() => { if (get('focus') === 'search' && searchRef.current) searchRef.current.focus(); }, [loc]);
 
   const apiParams = new URLSearchParams();
   ['category', 'condition', 'brand', 'storage', 'q', 'flag', 'sort', 'min', 'max'].forEach((k) => { if (get(k)) apiParams.set(k, get(k)); });
@@ -70,11 +69,9 @@ export default function Shop() {
 
   return (
     <main className="wrap" style={{ paddingTop: 32 }}>
-      <form className="search" role="search" style={{ marginBottom: 18, maxWidth: 560 }} onSubmit={(e) => { e.preventDefault(); setParam('q', new FormData(e.currentTarget).get('q')); }}>
-        <label htmlFor="shop-q" className="sr-only">Search products</label>
-        <input id="shop-q" ref={searchRef} name="q" type="search" enterKeyHint="search" placeholder="Search phones, laptops, printers…" defaultValue={get('q')} key={get('q')} />
-        <button className="btn btn-amber btn-sm" type="submit">Search</button>
-      </form>
+      <div style={{ marginBottom: 18, maxWidth: 560 }}>
+        <SearchBox variant="page" initial={get('q')} autoFocus={get('focus') === 'search'} onLive={(v) => setParam('q', v)} />
+      </div>
       <div className="between" style={{ marginBottom: 22 }}>
         <div><h1 style={{ fontSize: 'clamp(34px,5vw,52px)', fontWeight: 700 }}>{title}</h1><p className="muted" style={{ margin: '4px 0 0' }}>{products.data ? `${products.data.length} ${products.data.length === 1 ? 'item' : 'items'}` : 'Loading…'}</p></div>
         <div className="row" style={{ gap: 8 }}>
