@@ -1,0 +1,26 @@
+{
+  "name": "drfix-web",
+  "version": "1.0.0",
+  "description": "DrFix online store: new and pre-owned gadgets, Starlink installation, custom desktops and repairs. React + Express + MySQL.",
+  "private": true,
+  "main": "app.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node app.js",
+    "migrate": "node scripts/migrate.js",
+    "build:client": "node client/build.mjs"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "mysql2": "^3.11.5"
+  },
+  "license": "UNLICENSED"
+}
