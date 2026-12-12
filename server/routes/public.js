@@ -2,7 +2,7 @@ const express = require('express');
 const { query } = require('../db');
 const config = require('../config');
 const paystack = require('../lib/paystack');
-const { PRODUCT_COLUMNS, toProduct } = require('../lib/catalog');
+const { PRODUCT_COLUMNS, toProduct, searchClause, relevanceOrder } = require('../lib/catalog');
 
 const router = express.Router();
 
@@ -59,12 +59,14 @@ router.get('/products', async (req, res, next) => {
         sizes.forEach((s, i) => { params[`s${i}`] = s.slice(0, 40); });
       }
     }
-    if (q) { where.push('(p.name LIKE :q OR p.brand LIKE :q)'); params.q = `%${String(q).slice(0, 80)}%`; }
+    const qClause = q ? searchClause(q, params) : null;
+    if (qClause) where.push(qClause);
     if (flag === 'deal') where.push('p.is_deal = 1');
     if (flag === 'featured') where.push('p.is_featured = 1');
     if (min && /^\d+$/.test(min)) { where.push('p.price >= :min'); params.min = Number(min); }
     if (max && /^\d+$/.test(max)) { where.push('p.price <= :max'); params.max = Number(max); }
-    const order = SORTS[sort] || SORTS.popular;
+    const rel = qClause && !SORTS[sort] ? relevanceOrder(q, params) : null;
+    const order = rel ? `${rel}, ${SORTS.popular}` : SORTS[sort] || SORTS.popular;
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 60, 1), 100);
     const rows = await query(
       `SELECT ${PRODUCT_COLUMNS} FROM products p JOIN categories c ON c.id = p.category_id
@@ -84,6 +86,56 @@ router.get('/products/:slug', async (req, res, next) => {
     );
     if (!row) return res.status(404).json({ error: 'Product not found' });
     res.json(toProduct(row));
+  } catch (e) { next(e); }
+});
+
+// Instant search for the search box: top products plus text suggestions.
+router.get('/search', async (req, res, next) => {
+  try {
+    const q = String(req.query.q || '').trim().slice(0, 80);
+    if (!q) return res.json({ q, products: [], suggestions: [], categories: [], total: 0, fuzzy: false });
+
+    const run = async (mode) => {
+      const params = {};
+      const clause = searchClause(q, params, mode);
+      if (!clause) return { rows: [], total: 0 };
+      const rel = relevanceOrder(q, params);
+      const where = `p.is_active = 1 AND ${clause}`;
+      const rows = await query(
+        `SELECT ${PRODUCT_COLUMNS} FROM products p JOIN categories c ON c.id = p.category_id
+         WHERE ${where} ORDER BY ${rel}, ${SORTS.popular} LIMIT 6`, params);
+      const [{ n }] = await query(
+        `SELECT COUNT(*) AS n FROM products p JOIN categories c ON c.id = p.category_id WHERE ${where}`, params);
+      return { rows, total: Number(n) };
+    };
+
+    let fuzzy = false;
+    let { rows, total } = await run('all');
+    if (!rows.length && q.split(/\s+/).length > 1) { ({ rows, total } = await run('any')); fuzzy = rows.length > 0; }
+
+    const like = { like: `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`, start: `${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%` };
+    const cats = await query(
+      `SELECT c.slug, c.name FROM categories c WHERE c.name LIKE :like OR c.slug LIKE :like
+       ORDER BY (c.name LIKE :start) DESC, c.sort_order LIMIT 3`, like);
+    const brands = await query(
+      `SELECT p.brand FROM products p WHERE p.is_active = 1 AND p.brand LIKE :like
+       GROUP BY p.brand ORDER BY MAX(p.brand LIKE :start) DESC, p.brand LIMIT 3`, like);
+
+    // Text suggestions: matching brands and product names, de-duplicated, phrase-first.
+    const seen = new Set();
+    const suggestions = [];
+    const push = (s) => { const k = s.toLowerCase(); if (s && !seen.has(k) && k !== q.toLowerCase()) { seen.add(k); suggestions.push(s); } };
+    brands.forEach((b) => push(b.brand));
+    rows.forEach((r) => push(r.name));
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json({
+      q,
+      products: rows.map(toProduct),
+      suggestions: suggestions.slice(0, 5),
+      categories: cats.map((c) => ({ slug: c.slug, name: c.name })),
+      total,
+      fuzzy
+    });
   } catch (e) { next(e); }
 });
 
