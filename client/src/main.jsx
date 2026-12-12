@@ -2,6 +2,7 @@ import './styles.css';
 import { createRoot } from 'react-dom/client';
 import { useLocation } from './lib.js';
 import { Footer, Header, Toast } from './ui.jsx';
+import { SearchSheet } from './search.jsx';
 import Home from './pages/Home.jsx';
 import Shop from './pages/Shop.jsx';
 import Product from './pages/Product.jsx';
@@ -40,6 +41,7 @@ function App() {
       <div id="main">{route(path)}</div>
       <Footer />
       <Toast />
+      <SearchSheet />
     </>
   );
 }

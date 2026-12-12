@@ -1,3 +1,4 @@
+import { SearchBox, searchSheet } from './search.jsx';
 import { Link, naira, cartApi, showToast, useCart, useConfig, useLocation, useToast, waLink, navigate } from './lib.js';
 
 export const Icon = {
@@ -23,20 +24,8 @@ export function Header() {
     <>
       <header className="site-header">
         <div className="nav-pill glass">
-          <Link to="/" className="logo" aria-label="DrFix home"><img src="/assets/logo.png" alt="DrFix" width="126" height="34" /></Link>
-          <form
-            className="search"
-            role="search"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const q = new FormData(e.currentTarget).get('q');
-              navigate(`/shop${q ? `?q=${encodeURIComponent(q)}` : ''}`);
-            }}
-          >
-            {Icon.search}
-            <label htmlFor="site-q" className="sr-only">Search products</label>
-            <input id="site-q" name="q" type="search" enterKeyHint="search" placeholder="Search phones, laptops, printers, accessories…" />
-          </form>
+          <Link to="/" className="logo" aria-label="DrFix home"><img src="/assets/logo.png" alt="DrFix" width="74" height="42" /></Link>
+          <SearchBox variant="header" />
           <Link to="/repair" className="muted hide-sm" style={{ fontSize: 14, flexShrink: 0 }}>Repairs</Link>
           <span style={{ flex: 1 }} className="show-sm-spacer" />
           <Link to="/cart" className="btn btn-amber" aria-label={`Cart, ${count} items`} style={{ minHeight: 46, padding: '0 18px', flexShrink: 0 }}>
@@ -56,7 +45,7 @@ export function Header() {
       <nav className="tabbar" aria-label="Main">
         <Link to="/" className={path === '/' ? 'on' : ''}>{Icon.home}Home</Link>
         <Link to="/shop" className={path === '/shop' ? 'on' : ''}>{Icon.grid}Shop</Link>
-        <Link to="/shop?focus=search" className="">{Icon.search}Search</Link>
+        <button type="button" className="tab-btn" onClick={() => searchSheet.open()}>{Icon.search}Search</button>
         <Link to="/cart" className={path === '/cart' ? 'on' : ''} aria-label={`Cart, ${count} items`}>{Icon.cart}Cart{count > 0 && <span className="badge-count">{count}</span>}</Link>
         <Link to="/repair" className={path === '/repair' ? 'on' : ''}>{Icon.wrench}Repair</Link>
       </nav>
