@@ -30,3 +30,47 @@ function toProduct(r) {
 }
 
 module.exports = { PRODUCT_COLUMNS, toProduct };
+
+// ---------- Search ----------
+// Splits a query into words and requires every word to match somewhere in the
+// product (name, brand, category, storage or description). Values are always
+// passed as named parameters; LIKE wildcards typed by the user are escaped.
+const escapeLike = (s) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
+
+function searchWords(q) {
+  return String(q || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s.+-]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 6)
+    .map((w) => w.slice(0, 40));
+}
+
+// mode 'all' = every word must match; 'any' = at least one word (used as a fallback).
+function searchClause(q, params, mode = 'all', prefix = 'w') {
+  const words = searchWords(q);
+  if (!words.length) return null;
+  const parts = words.map((w, i) => {
+    params[`${prefix}${i}`] = `%${escapeLike(w)}%`;
+    const k = `:${prefix}${i}`;
+    return `(p.name LIKE ${k} OR p.brand LIKE ${k} OR c.name LIKE ${k} OR p.storage LIKE ${k} OR p.description LIKE ${k})`;
+  });
+  return `(${parts.join(mode === 'all' ? ' AND ' : ' OR ')})`;
+}
+
+// Ranks name-prefix matches first, then name matches, then everything else.
+function relevanceOrder(q, params) {
+  const phrase = String(q || '').trim().slice(0, 80);
+  if (!phrase) return null;
+  params.rStart = `${escapeLike(phrase)}%`;
+  params.rWord = `% ${escapeLike(phrase)}%`;
+  params.rAny = `%${escapeLike(phrase)}%`;
+  params.rBrand = `${escapeLike(phrase)}%`;
+  return `CASE WHEN p.name LIKE :rStart THEN 0 WHEN p.brand LIKE :rBrand THEN 1
+    WHEN p.name LIKE :rWord THEN 2 WHEN p.name LIKE :rAny THEN 3 ELSE 4 END`;
+}
+
+module.exports.searchWords = searchWords;
+module.exports.searchClause = searchClause;
+module.exports.relevanceOrder = relevanceOrder;
