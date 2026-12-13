@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node app.js",
     "migrate": "node scripts/migrate.js",
+    "test": "node --test --test-reporter=spec test/*.test.js",
     "build:client": "node client/build.mjs"
   },
   "dependencies": {
@@ -22,5 +23,10 @@
     "jsonwebtoken": "^9.0.2",
     "mysql2": "^3.11.5"
   },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  }
 }

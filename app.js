@@ -1,9 +1,14 @@
 // Startup file for DirectAdmin "Setup Node.js App" (Phusion Passenger).
-// Passenger sets PORT; locally we fall back to 3000.
+// On every start it brings the database up to date, then starts serving. Passenger sets PORT; locally 3000.
 require('dotenv').config();
+const { migrate } = require('./scripts/migrate');
+const { log } = require('./server/lib/log');
 const app = require('./server/app');
 
 const port = process.env.PORT || 3000;
-app.listen(port, () => {
-  console.log(`DrFix running on port ${port}`);
-});
+
+migrate({ log: (msg) => log.info(`migrate: ${msg}`) })
+  .catch((err) => log.error('migration failed; starting anyway so the site stays up', { err }))
+  .finally(() => {
+    app.listen(port, () => log.info('DrFix started', { port: String(port) }));
+  });
