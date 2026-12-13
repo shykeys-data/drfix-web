@@ -55,6 +55,7 @@ router.post('/', async (req, res, next) => {
          VALUES (:ref, :name, :phone, :email, :delivery, :address, :payment, :subtotal, :fee, :total)`,
         { ref, name, phone, email, delivery, address, payment, subtotal, fee: deliveryFee, total }
       );
+      await tx.query("INSERT INTO order_events (order_id, type, status, note) VALUES (:o, 'status', 'pending', 'Order placed')", { o: r.insertId });
       for (const l of lines) {
         await tx.query(
           'INSERT INTO order_items (order_id, product_id, name, unit_price, qty) VALUES (:o, :p, :n, :u, :q)',
