@@ -1,0 +1,134 @@
+# Test, build and deploy DrFix to DirectAdmin on every push to main.
+#
+# Secrets to add in GitHub (Settings > Secrets and variables > Actions > New repository secret):
+#   DEPLOY_HOST          server hostname, e.g. drfix.ng
+#   DEPLOY_USER          DirectAdmin account user, e.g. drfix
+#   DEPLOY_SSH_KEY       private key of a key pair made only for deploys (public half added in DirectAdmin > SSH Keys)
+#   DEPLOY_KNOWN_HOSTS   output of: ssh-keyscan -p <port> <host>
+# Optional repository variables (Settings > Secrets and variables > Actions > Variables):
+#   DEPLOY_PORT          SSH port if not 22
+#   APP_DIR              defaults to /home/<user>/drfix-web
+#   SITE_URL             defaults to https://preview.drfix.ng (used for the health check)
+#   DEPLOY_ENABLED       set to true to switch deploys on (until then, pushes only run the tests)
+#
+# The app applies database migrations itself when it restarts, so no database password is needed here.
+
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install packages
+        run: npm install --no-audit --no-fund
+      - name: Syntax check
+        run: |
+          for f in app.js scripts/*.js scripts/migrations/*.js $(find server test -name '*.js'); do node --check "$f"; done
+      - name: Run tests
+        run: npm test
+      - name: Build the front end
+        run: npm run build:client
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: public
+          path: public/
+          retention-days: 3
+
+  deploy:
+    name: Deploy to DirectAdmin
+    needs: test
+    # Turned on by setting the repository variable DEPLOY_ENABLED to true once the secrets above exist.
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    env:
+      SSH_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      APP_DIR: ${{ vars.APP_DIR || format('/home/{0}/drfix-web', secrets.DEPLOY_USER) }}
+      SITE_URL: ${{ vars.SITE_URL || 'https://preview.drfix.ng' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the build that passed the tests
+        uses: actions/download-artifact@v4
+        with:
+          name: public
+          path: public/
+
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          test -n "$KEY" || { echo "::error::DEPLOY_SSH_KEY secret is missing"; exit 1; }
+          test -n "$KNOWN" || { echo "::error::DEPLOY_KNOWN_HOSTS secret is missing"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+
+      - name: Copy files to the server
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          SSH="ssh -i $HOME/.ssh/deploy_key -p $SSH_PORT -o StrictHostKeyChecking=yes"
+          # Never touched on the server: installed packages, uploaded photos, logs, Passenger's tmp folder, local .env.
+          EXCLUDES=(--exclude '.git' --exclude '.github' --exclude 'node_modules' --exclude 'tmp' --exclude 'public/uploads'
+                    --exclude '*.log' --exclude '.env' --exclude '*.zip' --exclude 'test' --exclude 'docs')
+          if $SSH "$USER@$HOST" 'command -v rsync >/dev/null'; then
+            rsync -az --delete --itemize-changes -e "$SSH" "${EXCLUDES[@]}" ./ "$USER@$HOST:$APP_DIR/"
+          else
+            echo "rsync not available on the server; copying with tar (old files are left in place)"
+            tar czf - "${EXCLUDES[@]}" . | $SSH "$USER@$HOST" "mkdir -p '$APP_DIR' && tar xzf - -C '$APP_DIR'"
+          fi
+
+      - name: Install packages and restart
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=yes "$USER@$HOST" bash -s -- "$APP_DIR" <<'REMOTE'
+          set -euo pipefail
+          APP_DIR="$1"
+          # CloudLinux Node.js selector: use the app's own Node 22 environment.
+          VENV="$(ls -d "$HOME"/nodevenv/drfix-web/22*/bin/activate 2>/dev/null | head -n1 || true)"
+          if [ -n "$VENV" ]; then source "$VENV"; fi
+          cd "$APP_DIR"
+          node -v
+          npm install --omit=dev --no-audit --no-fund
+          mkdir -p tmp && touch tmp/restart.txt
+          echo "Restart requested"
+          REMOTE
+
+      - name: Check the site is healthy
+        run: |
+          for i in $(seq 1 12); do
+            body="$(curl -fsS --max-time 10 "$SITE_URL/api/health" || true)"
+            echo "attempt $i: $body"
+            echo "$body" | grep -q '"status":"ok"' && exit 0
+            sleep 10
+          done
+          echo "::error::$SITE_URL/api/health did not report ok after deploy. Check stderr.log in the app folder."
+          exit 1
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
