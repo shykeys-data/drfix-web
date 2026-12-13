@@ -1,17 +1,20 @@
 # Test, build and deploy DrFix to DirectAdmin on every push to main.
 #
+# Deploys go through DirectAdmin's own API (port 2222), the same steps as a manual
+# File Manager upload: send a zip, extract it over the app folder, restart the app.
+# No SSH needed.
+#
 # Secrets to add in GitHub (Settings > Secrets and variables > Actions > New repository secret):
-#   DEPLOY_HOST          server hostname, e.g. drfix.ng
-#   DEPLOY_USER          DirectAdmin account user, e.g. drfix
-#   DEPLOY_SSH_KEY       private key of a key pair made only for deploys (public half added in DirectAdmin > SSH Keys)
-#   DEPLOY_KNOWN_HOSTS   output of: ssh-keyscan -p <port> <host>
+#   DA_USER        DirectAdmin account user: drfix
+#   DA_LOGIN_KEY   a DirectAdmin Login Key (DirectAdmin > Login Keys), allowed command CMD_API_FILE_MANAGER
 # Optional repository variables (Settings > Secrets and variables > Actions > Variables):
-#   DEPLOY_PORT          SSH port if not 22
-#   APP_DIR              defaults to /home/<user>/drfix-web
-#   SITE_URL             defaults to https://preview.drfix.ng (used for the health check)
-#   DEPLOY_ENABLED       set to true to switch deploys on (until then, pushes only run the tests)
+#   DA_URL         defaults to https://genuss.ng:2222
+#   APP_PATH       app folder as File Manager shows it, defaults to /drfix-web
+#   SITE_URL       defaults to https://preview.drfix.ng (used for the checks)
+#   DEPLOY_ENABLED set to true to switch deploys on (until then, pushes only run the tests)
 #
 # The app applies database migrations itself when it restarts, so no database password is needed here.
+# package.json changes still need "Run NPM Install" in DirectAdmin > Setup Node.js App.
 
 name: Test and deploy
 
@@ -62,9 +65,11 @@ jobs:
     timeout-minutes: 15
     environment: staging
     env:
-      SSH_PORT: ${{ vars.DEPLOY_PORT || '22' }}
-      APP_DIR: ${{ vars.APP_DIR || format('/home/{0}/drfix-web', secrets.DEPLOY_USER) }}
+      DA_URL: ${{ vars.DA_URL || 'https://genuss.ng:2222' }}
+      APP_PATH: ${{ vars.APP_PATH || '/drfix-web' }}
       SITE_URL: ${{ vars.SITE_URL || 'https://preview.drfix.ng' }}
+      DA_USER: ${{ secrets.DA_USER }}
+      DA_LOGIN_KEY: ${{ secrets.DA_LOGIN_KEY }}
     steps:
       - uses: actions/checkout@v4
       - name: Use the build that passed the tests
@@ -73,62 +78,49 @@ jobs:
           name: public
           path: public/
 
-      - name: Set up SSH
-        env:
-          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      - name: Package the release
         run: |
-          test -n "$KEY" || { echo "::error::DEPLOY_SSH_KEY secret is missing"; exit 1; }
-          test -n "$KNOWN" || { echo "::error::DEPLOY_KNOWN_HOSTS secret is missing"; exit 1; }
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+          test -n "$DA_USER" || { echo "::error::DA_USER secret is missing"; exit 1; }
+          test -n "$DA_LOGIN_KEY" || { echo "::error::DA_LOGIN_KEY secret is missing"; exit 1; }
+          echo "$GITHUB_SHA" > public/version.txt
+          # Never sent: installed packages, uploaded photos, logs, the app's tmp folder, local files.
+          zip -qr deploy.zip . -x '.git/*' '.github/*' 'node_modules/*' 'tmp/*' 'public/uploads/*' \
+            '*.log' '.env' '*.zip' 'test/*' 'docs/*'
+          ls -l deploy.zip
+          printf 'deploy %s\n' "$GITHUB_SHA" > restart.txt
 
-      - name: Copy files to the server
-        env:
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
+      - name: Upload, extract and restart
         run: |
-          SSH="ssh -i $HOME/.ssh/deploy_key -p $SSH_PORT -o StrictHostKeyChecking=yes"
-          # Never touched on the server: installed packages, uploaded photos, logs, Passenger's tmp folder, local .env.
-          EXCLUDES=(--exclude '.git' --exclude '.github' --exclude 'node_modules' --exclude 'tmp' --exclude 'public/uploads'
-                    --exclude '*.log' --exclude '.env' --exclude '*.zip' --exclude 'test' --exclude 'docs')
-          if $SSH "$USER@$HOST" 'command -v rsync >/dev/null'; then
-            rsync -az --delete --itemize-changes -e "$SSH" "${EXCLUDES[@]}" ./ "$USER@$HOST:$APP_DIR/"
-          else
-            echo "rsync not available on the server; copying with tar (old files are left in place)"
-            tar czf - "${EXCLUDES[@]}" . | $SSH "$USER@$HOST" "mkdir -p '$APP_DIR' && tar xzf - -C '$APP_DIR'"
-          fi
-
-      - name: Install packages and restart
-        env:
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
-        run: |
-          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=yes "$USER@$HOST" bash -s -- "$APP_DIR" <<'REMOTE'
           set -euo pipefail
-          APP_DIR="$1"
-          # CloudLinux Node.js selector: use the app's own Node 22 environment.
-          VENV="$(ls -d "$HOME"/nodevenv/drfix-web/22*/bin/activate 2>/dev/null | head -n1 || true)"
-          if [ -n "$VENV" ]; then source "$VENV"; fi
-          cd "$APP_DIR"
-          node -v
-          npm install --omit=dev --no-audit --no-fund
-          mkdir -p tmp && touch tmp/restart.txt
-          echo "Restart requested"
-          REMOTE
+          da() {  # call the DirectAdmin File Manager API; fail unless it answers error=0
+            out="$(curl -sS --max-time 120 -u "$DA_USER:$DA_LOGIN_KEY" "$DA_URL/CMD_API_FILE_MANAGER" "$@")"
+            echo "$out" | head -c 300; echo
+            echo "$out" | grep -q 'error=0' || { echo "::error::DirectAdmin API call failed"; exit 1; }
+          }
+          remove() {  # delete a file if it is there; a missing file is fine
+            curl -sS --max-time 60 -u "$DA_USER:$DA_LOGIN_KEY" "$DA_URL/CMD_API_FILE_MANAGER" \
+              --data-urlencode action=multiple --data-urlencode button=delete \
+              --data-urlencode "path=$1" --data-urlencode "select0=$1/$2" >/dev/null || true
+          }
+          remove "$APP_PATH" deploy.zip
+          echo "Uploading"
+          da -F action=upload -F "path=$APP_PATH" -F "file1=@deploy.zip"
+          echo "Extracting over $APP_PATH"
+          da --data-urlencode action=extract --data-urlencode "path=$APP_PATH/deploy.zip" \
+             --data-urlencode "directory=$APP_PATH" --data-urlencode page=2
+          remove "$APP_PATH" deploy.zip
+          echo "Restarting"
+          remove "$APP_PATH/tmp" restart.txt
+          da -F action=upload -F "path=$APP_PATH/tmp" -F "file1=@restart.txt"
 
-      - name: Check the site is healthy
+      - name: Check the new version is live and healthy
         run: |
-          for i in $(seq 1 12); do
+          for i in $(seq 1 18); do
+            ver="$(curl -fsS --max-time 10 "$SITE_URL/version.txt?$i" || true)"
             body="$(curl -fsS --max-time 10 "$SITE_URL/api/health" || true)"
-            echo "attempt $i: $body"
-            echo "$body" | grep -q '"status":"ok"' && exit 0
+            echo "attempt $i: version=${ver:0:12} health=$body"
+            if [ "$ver" = "$GITHUB_SHA" ] && echo "$body" | grep -q '"status":"ok"'; then exit 0; fi
             sleep 10
           done
-          echo "::error::$SITE_URL/api/health did not report ok after deploy. Check stderr.log in the app folder."
+          echo "::error::The new version did not come up healthy. Check stderr.log in the app folder."
           exit 1
-
-      - name: Remove the key
-        if: always()
-        run: rm -f ~/.ssh/deploy_key
