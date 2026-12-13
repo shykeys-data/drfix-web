@@ -12,6 +12,8 @@ export async function api(path, { method = 'GET', body } = {}) {
   if (!res.ok) {
     const err = new Error(data.error || 'Something went wrong. Please try again.');
     err.status = res.status;
+    // An admin call that comes back 401 means the session ended: the back office shows the sign-in form again.
+    if (res.status === 401 && path.startsWith('/admin')) window.dispatchEvent(new Event('drfix:unauthorised'));
     throw err;
   }
   return data;

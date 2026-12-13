@@ -25,15 +25,18 @@ function route(path) {
   if (path === '/repair') return <Repair />;
   if (path === '/services/starlink') return <Starlink />;
   if (path === '/services/custom-pc') return <CustomPc />;
-  if (path === '/admin') return <Admin />;
   return <main className="wrap" style={{ paddingTop: 48 }}><Empty title="Page not found"><Link to="/">Go to the home page</Link></Empty></main>;
 }
 
 function App() {
   const loc = useLocation();
   const path = loc.split('?')[0].replace(/\/$/, '') || '/';
+  if (path === '/admin' || path.startsWith('/admin/')) {
+    const section = path.split('/')[2];
+    document.title = `${section ? section.charAt(0).toUpperCase() + section.slice(1) : 'Dashboard'} · DrFix back office`;
+    return <><Admin /><Toast /></>;
+  }
   document.title = `${TITLES[path] || 'DrFix'} · DrFix`;
-  if (path === '/admin') return <><Admin /><Toast /></>;
   return (
     <>
       <a href="#main" className="sr-only">Skip to content</a>
