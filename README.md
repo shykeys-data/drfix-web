@@ -32,15 +32,16 @@ Paystack webhook (signatures, replays, amount checks, overselling), server-side 
 
 ## Deploying with GitHub Actions
 
-Every push to `main` runs the tests and builds the front end. When deploys are switched on it then copies the app to the
-server over SSH, installs packages, restarts the app and checks `/api/health`. The app applies any new database migrations
-itself when it starts. Setup (once):
+Every push to `main` runs the tests and builds the front end. When deploys are switched on it then sends the app to
+DirectAdmin through its API (port 2222, no SSH needed): it uploads a zip, extracts it over the app folder, restarts the app,
+and checks that `/version.txt` shows the new commit and `/api/health` reports ok. The app applies any new database
+migrations itself when it starts. Setup (once):
 
-1. **DirectAdmin → SSH Keys:** create or import a key pair used only for deploys, and authorise its public key.
-2. **GitHub → Settings → Secrets and variables → Actions → Secrets:** add `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`
-   (the private key) and `DEPLOY_KNOWN_HOSTS` (output of `ssh-keyscan -p PORT HOST`).
-3. **Variables:** add `DEPLOY_PORT` if SSH isn't on 22, `SITE_URL` if not `https://preview.drfix.ng`, then `DEPLOY_ENABLED` = `true`.
+1. **DirectAdmin → Login Keys:** create a key for GitHub, allowed command `CMD_API_FILE_MANAGER`.
+2. **GitHub → Settings → Secrets and variables → Actions → Secrets:** add `DA_USER` (`drfix`) and `DA_LOGIN_KEY` (the key).
+3. **Variables:** add `DEPLOY_ENABLED` = `true`. Optional: `DA_URL`, `APP_PATH`, `SITE_URL` if they differ from the defaults.
 
+When `package.json` gains a new package, click **Run NPM Install** in DirectAdmin → Setup Node.js App once.
 Uploaded product photos (`public/uploads/`), installed packages and logs on the server are never overwritten by a deploy.
 
 ## Deploying on DirectAdmin (staging: preview.drfix.ng)
