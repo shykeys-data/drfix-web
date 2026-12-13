@@ -111,7 +111,7 @@ Money is stored in whole naira and converted to kobo only when sent to Paystack.
 
 ## 9. Deployment
 
-Staging first at **preview.drfix.ng**. After the owner approves, the WordPress site on drfix.ng is removed and the store moves to the main domain. Pushes to `main` are tested and deployed by GitHub Actions over SSH. See `README.md` for the setup.
+Staging first at **preview.drfix.ng**. After the owner approves, the WordPress site on drfix.ng is removed and the store moves to the main domain. Pushes to `main` are tested and deployed by GitHub Actions through the DirectAdmin API. See `README.md` for the setup.
 
 ## 10. Phase 2 (not in this release)
 
