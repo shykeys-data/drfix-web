@@ -52,7 +52,7 @@ The site runs without these. Products with no price show "Price on request" and 
 | Starlink | `/services/starlink` | Buy, install, buy-and-install or troubleshoot request |
 | Custom PC | `/services/custom-pc` | Personal or business build quote |
 | Report a fault | `/repair` | Device, issues, description, walk-in or pickup, reply channel |
-| Admin | `/admin` | Orders, service requests, products, settings |
+| Back office | `/admin` | Dashboard, orders, customers, products, inventory, service requests, reports, staff, settings, activity log (see README) |
 
 The design follows the approved mockup: dark charcoal with amber accents, glass header and mobile tab bar, rounded "double-bezel" cards, and motion that respects reduced-motion settings.
 
@@ -72,8 +72,13 @@ The design follows the approved mockup: dark charcoal with amber accents, glass 
 - `products`: name, brand, category, condition (new / pre-owned), storage, description, specs, price, old price, stock, image URL, featured, deal, visible
 - `orders` and `order_items`: random reference, customer, delivery method and address, payment method, status, totals, Paystack reference
 - `service_requests`: repair, Starlink and custom PC requests with a reference, contact channel and status
-- `admins`: email and bcrypt password hash
+- `admins`: name, email, bcrypt password hash, role (owner / sales / technician), active, token version (bumped to sign someone out)
 - `settings`: delivery fee, delivery info, returns policy, shop address
+- `stock_movements`: every stock change with reason, quantity, balance after, unit cost, order and staff member
+- `order_events`, `request_events`: timelines; `payment_events`: each Paystack notification once (unique per reference and event)
+- `audit_log`: back-office actions
+- Products also carry SKU, cost price, low-stock level and extra photos; order lines keep the unit cost at the time of sale, so profit stays correct when costs change
+- Schema changes are versioned migrations in `scripts/migrations/`, applied automatically when the app starts
 
 Money is stored in whole naira and converted to kobo only when sent to Paystack.
 
@@ -82,7 +87,9 @@ Money is stored in whole naira and converted to kobo only when sent to Paystack.
 1. The browser sends product IDs and quantities only. The server reads prices from the database, checks stock and works out the total.
 2. **Card:** the server opens a Paystack transaction and sends the customer to Paystack's checkout. Paystack returns them to `/order/:ref`, and the server verifies the payment with Paystack before marking it paid. The webhook (`/api/payments/paystack/webhook`, HMAC-SHA512 signed) does the same thing in the background in case the customer closes the tab.
 3. **Bank transfer:** the order stays pending and the order page shows the account details. The owner marks it paid in the admin panel after the money arrives.
-4. Marking an order paid takes the items out of stock. This happens once per order, whichever route marks it paid.
+4. Marking an order paid takes the items out of stock. This happens once per order, whichever route marks it paid (the order row is locked).
+5. Stock never goes below zero. If two customers pay for the last unit, the second order is still marked paid but flagged "needs attention" so staff can refund or offer a substitute.
+6. Cancelling a paid order (owner only) puts its items back in stock.
 
 ## 8. Security
 
@@ -96,16 +103,20 @@ Money is stored in whole naira and converted to kobo only when sent to Paystack.
 - Order and request references are random, so customers can't guess other people's orders.
 - Error messages never expose stack traces or SQL.
 - Secrets live in environment variables, never in the repository.
+- Each Paystack event is stored once; a replayed webhook is ignored, and a failed one is forgotten so Paystack's retry succeeds.
+- Staff roles are enforced on the server for every request; cost prices and profit are only sent to owners.
+- Photo uploads accept JPEG, PNG and WebP only, checked by the file's bytes, stored under random names.
+- CSV exports neutralise spreadsheet formulas; CSV imports are checked in full before anything is written.
+- Structured JSON logs (no query strings or personal data) and a `/api/health` check for uptime monitoring.
 
 ## 9. Deployment
 
-Staging first at **preview.drfix.ng**. After the owner approves, the WordPress site on drfix.ng is removed and the store moves to the main domain. See `README.md` for the step-by-step setup.
+Staging first at **preview.drfix.ng**. After the owner approves, the WordPress site on drfix.ng is removed and the store moves to the main domain. Pushes to `main` are tested and deployed by GitHub Actions over SSH. See `README.md` for the setup.
 
 ## 10. Phase 2 (not in this release)
 
 - Flutterwave as a second card gateway
 - Crypto payments
-- Product photo uploads from the admin panel (today: upload in File Manager, paste the URL)
 - Customer accounts and order history
 - Email notifications for new orders and requests
 - Product reviews
